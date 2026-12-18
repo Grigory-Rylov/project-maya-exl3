@@ -38,6 +38,30 @@ read, then the name is swapped in; a run needs free space for one shard beside t
 lie back to back (LibertAIDAI's) and dense / Engram shards are left alone. Naming shards instead of `--model` rewrites
 just those; `--manifests DIR` writes every rewritten tensor's old and new offset and its SHA-256.
 
+## Mia-AiLab's 1214 v3 2.9 bpw: 13 F16 matrices and the missing MTP tensors
+
+[Mia-AiLab's 1214 EXL3 v3 2.9 bpw](https://huggingface.co/Mia-AiLab/DeepSeek-V4.1-Flash-1214-EXL3-v3-2.9bpw) leaves
+13 matrices as plain F16 `.weight` (the converter did not quantize them) where the engine reads EXL3 linears:
+
+- `engram.wkv` layers 1, 14 (K 5)
+- `attn.compressor.wkv` layers 2, 8, 14, 20 (K 5)
+- `attn.compressor.wgate` layers 2, 8, 14 (K 5)
+- `attn.indexer.wk` layers 2, 8, 14, 20 (K 8)
+
+It also omits the drafter's `mtp.{0,1,2}.ffn.gate.bias_vl` and the markov head under the engine's names
+(`mtp.2.markov_head.embed.weight` / `head.weight`). `tools/ds4/fix_engram_wkv.py` quantizes the 13 into one extra shard
+`model-00042-of-00042.safetensors` (uncalibrated fallback, K from the 1017 pack's trellis shapes) and copies those
+tensors from DeepSeek's checkpoint and the quant's own shard 41:
+
+    python tools/ds4/fix_engram_wkv.py --model <quant folder> --src <DeepSeek-V4.1-Flash-1214 folder>
+    mv <quant folder>/model.safetensors.index.json.new <quant folder>/model.safetensors.index.json
+
+`pack.py` drops the dense `.weight` beside an EXL3 `.trellis` (the engine's `mat()` prefers a dense `.weight`, so the
+F16 copy would shadow the quantized one), and the engine's `mv_any` splits mixed EXL3 / dense batches (#1740). The
+Engram tables stay in DeepSeek's shards 47 / 48 beside the model; only the 13 `engram.wkv` trellises are in shard 42.
+A prebuilt shard 42 + index is at
+[`grishberg/DeepSeek-V4.1-Flash-1214-EXL3-v3-2.9bpw-patch`](https://huggingface.co/grishberg/DeepSeek-V4.1-Flash-1214-EXL3-v3-2.9bpw-patch).
+
 ## Diffbot's 3 bpw
 
 [Diffbot's 3 bpw](https://huggingface.co/diffbot/DeepSeek-V4.1-Flash-EXL3-3bpw-2x-RTX-PRO-6000) writes its expert

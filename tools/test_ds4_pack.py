@@ -411,6 +411,47 @@ class EngramWkvOrphan(unittest.TestCase):
         self.assertEqual(s.t["layers.1.engram.wkv.scale"][1], "F8_E8M0")
 
 
+class ShadowedWeight(unittest.TestCase):
+    """A dense .weight beside the same matrix's EXL3 .trellis is shadowed: the engine's mat() prefers a dense .weight
+    over the trellis, so the pack drops it and the EXL3 one runs (Mia-AiLab's 1214 v3: 13 matrices)."""
+
+    def pack_st(self, own: dict):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            m = pathlib.Path(td) / "quant"
+            m.mkdir()
+            (m / "config.json").write_text(json.dumps({"text_config": {},
+                                                       "quantization_config": {"quant_method": "exl3"}}))
+            write_st(m / "model-00001-of-00001.safetensors", own)
+            (m / "model.safetensors.index.json").write_text(json.dumps(
+                {"weight_map": {k: "model-00001-of-00001.safetensors" for k in own}}))
+            seen = {}
+
+            class Reached(Exception):
+                pass
+
+            def stop(s, t):
+                seen["st"] = s
+                raise Reached
+
+            with patch.object(sys, "argv", ["pack.py", "--model", str(m)]), \
+                    patch.object(pack, "need", stop):
+                with self.assertRaises(Reached):
+                    pack.main()
+            return seen["st"]
+
+    def test_the_dense_weight_beside_a_trellis_is_dropped(self):
+        own = {"layers.0.attn.wq_a.weight": ("F16", [2, 2], bytes(8)),
+               "layers.0.attn.wq_a.trellis": ("I16", [2, 2], bytes(8)),
+               "layers.0.attn.wq_a.suh": ("F16", [2], bytes(4)),
+               "layers.0.attn.wq_a.svh": ("F16", [2], bytes(4)),
+               "layers.0.attn.wq_a.mul1": ("I32", [1], pack.MUL1.to_bytes(4, "little")),
+               "layers.0.attn.wq_b.weight": ("F16", [2, 2], bytes(8))}
+        s = self.pack_st(own)
+        self.assertNotIn("layers.0.attn.wq_a.weight", s.t)
+        self.assertIn("layers.0.attn.wq_a.trellis", s.t)
+        self.assertIn("layers.0.attn.wq_b.weight", s.t)
+
+
 class VisionBf16(unittest.TestCase):
     """#886: a quant's own vision tower in F16 (turboderp's EXL3) is replaced by a BF16 copy - DeepSeek's shard 1 in
     the folder, else vision_pack.py's folder - and a warning says what to do when neither is there."""

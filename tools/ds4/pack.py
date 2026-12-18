@@ -401,6 +401,12 @@ def main() -> int:
         if stem + ".trellis" in st.t or (stem + ".weight" in st.t and st.t[stem + ".weight"][1] != "F8_E4M3"):
             del st.t[name]
     vis = vision_bf16(st, model, pathlib.Path(a.vision).expanduser().resolve() if a.vision else model.parent / "vision")
+    # (a dense .weight beside the same matrix's EXL3 .trellis is shadowed: the engine's mat() prefers a dense .weight
+    #  (BF16 / F16 / Q8_0 / GGML) over the trellis, so a quant that kept the converter's F16 copy beside its trellis
+    #  (Mia-AiLab's 1214 v3: 13 matrices) would run the F16 copy, not the EXL3 one - drop the shadow)
+    for name in list(st.t):
+        if name.endswith(".weight") and name[:-len(".weight")] + ".trellis" in st.t:
+            del st.t[name]
     miss = need(st, t)
     if miss:
         raise SystemExit("missing tensors:\n  " + "\n  ".join(miss[:20]))
